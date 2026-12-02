@@ -1,0 +1,62 @@
+name: Build and Deploy Rustc Explorer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout script repository
+        uses: actions/checkout@v4
+
+      - name: Sparse-checkout Rustc Milestones (1.0.0 -> 1.12.0 MIR -> 1.36.0 NLL -> Latest)
+        run: |
+          mkdir -p /tmp/repos
+          RUST_HOST="github.com"
+          RUST_PATH="rust-lang/rust.git"
+          RUST_REPO="https://${RUST_HOST}/${RUST_PATH}"
+
+          for PAIR in "1.0.0:rust-1.0.0" "1.12.0:rust-1.12.0" "1.36.0:rust-1.36.0"; do
+            TAG="${PAIR%%:*}"
+            DST="${PAIR##*:}"
+            git clone --depth 1 --filter=blob:none --sparse --branch "$TAG" "$RUST_REPO" "/tmp/repos/$DST"
+            git -C "/tmp/repos/$DST" sparse-checkout set \
+              src/librustc \
+              src/librustc_typeck \
+              src/librustc_borrowck \
+              src/librustc_mir \
+              src/librustc_trans \
+              src/librustc_codegen_llvm
+          done
+
+          git clone --depth 1 --filter=blob:none --sparse "$RUST_REPO" "/tmp/repos/rust-latest"
+          git -C "/tmp/repos/rust-latest" sparse-checkout set \
+            compiler/rustc_parse \
+            compiler/rustc_hir \
+            compiler/rustc_trait_selection \
+            compiler/rustc_mir_build \
+            compiler/rustc_mir_transform \
+            compiler/rustc_borrowck \
+            compiler/rustc_codegen_llvm \
+            compiler/rustc_target \
+            compiler/rustc_query_system
+
+      - name: Generate Multi-Version Clickable HTML
+        run: |
+          python3 build_html.py /tmp/repos /tmp/site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
